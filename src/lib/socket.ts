@@ -1,38 +1,33 @@
-import { Server as HttpServer } from 'http';
-import { Server, Socket } from 'socket.io';
-import { config } from '../config/env.js';
+import type { Server as HttpServer } from 'node:http';
+import { Server } from 'socket.io';
 
 let io: Server | null = null;
 
-export function initSocket(server: HttpServer): Server {
-  io = new Server(server, {
+/** Inisialisasi server Socket.IO di atas HTTP server Express. */
+export function initSocket(httpServer: HttpServer): Server {
+  io = new Server(httpServer, {
     cors: {
-      origin: config.clientOrigin,
-      methods: ['GET', 'POST', 'PATCH'],
+      origin: '*',
+      methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
     },
   });
 
-  io.on('connection', (socket: Socket) => {
-    console.log(`[Socket.io] Client connected: ${socket.id}`);
-
+  io.on('connection', (socket) => {
+    console.log(`[Socket.IO] Client terhubung: ${socket.id}`);
     socket.on('disconnect', () => {
-      console.log(`[Socket.io] Client disconnected: ${socket.id}`);
+      console.log(`[Socket.IO] Client terputus: ${socket.id}`);
     });
   });
 
   return io;
 }
 
-export function getIO(): Server {
-  if (!io) {
-    throw new Error('Socket.io has not been initialized');
-  }
-  return io;
-}
-
-// FR-07: Broadcast pembaruan kartu pada dashboard Kanban (maksimal 5 detik)
-export function emitTaskStatusUpdated(task: unknown): void {
-  if (io) {
-    io.emit('task:updated', task);
+/** Siarkan pembaruan kartu tugas secara real-time dengan graceful degradation. */
+export function emitTaskStatusUpdated(payload: Record<string, unknown>): void {
+  try {
+    if (!io) return;
+    io.emit('task:updated', payload);
+  } catch (err) {
+    console.error('[Socket.IO] Gagal menyiarkan event task:updated:', err);
   }
 }
