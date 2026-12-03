@@ -31,19 +31,12 @@ Layanan Backend REST API dan WebSocket real-time untuk sistem manajemen sprint *
    npm install
    ```
 
-3. Salin file konfigurasi environment dan sesuaikan nilainya:
+3. Sesuaikan konfigurasi environment pada file `.env` (ganti `[YOUR-PASSWORD]` dengan password database Supabase, serta sesuaikan `JWT_SECRET`, `BOT_API_KEY`, dan `CLIENT_ORIGIN`):
 
-   ```bash
-   cp .env.example .env
+   ```env
+   DATABASE_URL="postgresql://postgres.dgltndowannahbgdkntt:[YOUR-PASSWORD]@aws-1-ap-southeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true"
+   DIRECT_URL="postgresql://postgres.dgltndowannahbgdkntt:[YOUR-PASSWORD]@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres"
    ```
-
-   Untuk Windows PowerShell:
-
-   ```powershell
-   Copy-Item .env.example .env
-   ```
-
-   Sesuaikan nilai `DATABASE_URL`, `JWT_SECRET`, `BOT_API_KEY`, dan `CLIENT_ORIGIN` pada file `.env`.
 
 4. Generate Prisma Client dan jalankan migrasi database:
 
