@@ -31,7 +31,7 @@ Layanan Backend REST API dan WebSocket real-time untuk sistem manajemen sprint *
    npm install
    ```
 
-3. Sesuaikan konfigurasi environment pada file `.env` (ganti `[YOUR-PASSWORD]` dengan password database Supabase, serta sesuaikan `JWT_SECRET`, `BOT_API_KEY`, dan `CLIENT_ORIGIN`):
+3. Sesuaikan konfigurasi environment pada file `.env` (ganti `[YOUR-PASSWORD]` dengan "Abinara123!" tanpa tanda petik, serta sesuaikan `JWT_SECRET`, `BOT_API_KEY`, dan `CLIENT_ORIGIN`):
 
    ```env
    DATABASE_URL="postgresql://postgres.dgltndowannahbgdkntt:[YOUR-PASSWORD]@aws-1-ap-southeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true"
