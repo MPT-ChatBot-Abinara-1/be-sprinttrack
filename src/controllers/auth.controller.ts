@@ -23,15 +23,28 @@ const publicUserSelect = {
 
 export async function register(req: Request, res: Response) {
   try {
-    const { name, email, password, phone, role, division } = req.body ?? {};
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ message: 'Payload registrasi tidak valid' });
+    }
+    const { name, email, password, phone, role, division } = req.body;
 
     if (![name, email, password, phone, role, division].every((v) => typeof v === 'string' && v.trim())) {
       return res
         .status(400)
         .json({ message: 'Field name, email, password, phone, role, dan division wajib diisi' });
     }
-    if (!EMAIL_REGEX.test(email)) {
+    const trimmedName = name.trim();
+    if (trimmedName.length < 2 || trimmedName.length > 100) {
+      return res.status(400).json({ message: 'Panjang nama harus antara 2 hingga 100 karakter' });
+    }
+    const trimmedEmail = email.trim();
+    if (trimmedEmail.length > 254 || !EMAIL_REGEX.test(trimmedEmail)) {
       return res.status(400).json({ message: 'Format email tidak valid' });
+    }
+    if (password.length < 6 || password.length > 128) {
+      return res
+        .status(400)
+        .json({ message: 'Panjang password harus antara 6 hingga 128 karakter' });
     }
     const normalizedPhone = normalizePhone(phone);
     if (!normalizedPhone) {
@@ -48,7 +61,7 @@ export async function register(req: Request, res: Response) {
         .json({ message: `Division harus salah satu dari: ${DIVISIONS.join(', ')}` });
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedEmail = trimmedEmail.toLowerCase();
 
     const existing = await prisma.user.findFirst({
       where: { OR: [{ email: normalizedEmail }, { phone: normalizedPhone }] },
@@ -61,7 +74,7 @@ export async function register(req: Request, res: Response) {
     const hashed = await bcrypt.hash(password, 10);
     const user = await prisma.user.create({
       data: {
-        name: name.trim(),
+        name: trimmedName,
         email: normalizedEmail,
         password: hashed,
         phone: normalizedPhone,
@@ -84,12 +97,27 @@ export async function register(req: Request, res: Response) {
 
 export async function login(req: Request, res: Response) {
   try {
-    const { email, password } = req.body ?? {};
-    if (typeof email !== 'string' || typeof password !== 'string' || !email || !password) {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ message: 'Payload login tidak valid' });
+    }
+    const { email, password } = req.body;
+    if (
+      typeof email !== 'string' ||
+      typeof password !== 'string' ||
+      !email.trim() ||
+      !password
+    ) {
       return res.status(400).json({ message: 'Email dan password wajib diisi' });
     }
+    const normalizedEmail = email.trim().toLowerCase();
+    if (normalizedEmail.length > 254 || !EMAIL_REGEX.test(normalizedEmail)) {
+      return res.status(400).json({ message: 'Format email tidak valid' });
+    }
+    if (password.length > 128) {
+      return res.status(400).json({ message: 'Panjang password melebihi batas maksimum' });
+    }
 
-    const user = await prisma.user.findUnique({ where: { email: email.trim().toLowerCase() } });
+    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (!user || !(await bcrypt.compare(password, user.password))) {
       return res.status(401).json({ message: 'Kredensial login tidak valid' });
     }

@@ -9,19 +9,27 @@ import { emitTaskStatusUpdated } from '../lib/socket.js';
 
 const router = Router();
 
+const MAX_TASK_ID_LENGTH = 100;
+const MAX_PHONE_LENGTH = 32;
+const MIN_LOG_MESSAGE_LENGTH = 3;
+const MAX_LOG_MESSAGE_LENGTH = 1000;
+
 const CHAT_STATUS_MAP: Record<string, TaskStatus> = {
   todo: 'TODO',
+  to_do: 'TODO',
   'to do': 'TODO',
   belum: 'TODO',
   in_progress: 'IN_PROGRESS',
   'in progress': 'IN_PROGRESS',
   inprogress: 'IN_PROGRESS',
   progress: 'IN_PROGRESS',
+  jalan: 'IN_PROGRESS',
   proses: 'IN_PROGRESS',
   kerjakan: 'IN_PROGRESS',
   dikerjakan: 'IN_PROGRESS',
   wip: 'IN_PROGRESS',
   review: 'REVIEW',
+  cek: 'REVIEW',
   tinjau: 'REVIEW',
   done: 'DONE',
   selesai: 'DONE',
@@ -43,20 +51,10 @@ function safeCompareSecret(provided: string, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** Middleware proteksi akses internal microservice bot via shared secret. */
+/** Middleware proteksi akses internal microservice bot via header x-bot-api-key. */
 export function requireBotApiKey(req: Request, res: Response, next: NextFunction) {
   const xBotApiKey = req.headers['x-bot-api-key'];
-  const xBotKey = req.headers['x-bot-key'];
-  const authHeader = req.headers.authorization;
-
-  let token = '';
-  if (typeof xBotApiKey === 'string' && xBotApiKey.trim()) {
-    token = xBotApiKey.trim();
-  } else if (typeof xBotKey === 'string' && xBotKey.trim()) {
-    token = xBotKey.trim();
-  } else if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
-    token = authHeader.slice(7).trim();
-  }
+  const token = typeof xBotApiKey === 'string' ? xBotApiKey.trim() : '';
 
   if (!token || !safeCompareSecret(token, config.botApiKey)) {
     return res.status(401).json({ message: 'Akses bot tidak valid' });
@@ -68,7 +66,7 @@ router.use(requireBotApiKey);
 
 async function findBotTask(rawId: string) {
   const trimmed = rawId.trim();
-  const codeMatch = trimmed.match(/^T?-?(\d+)$/i);
+  const codeMatch = trimmed.match(/^#?T?-?(\d+)$/i);
   if (codeMatch) {
     return prisma.task.findUnique({
       where: { code: Number(codeMatch[1]) },
@@ -121,7 +119,10 @@ async function verifyTaskOwnership(rawTaskId: string, rawPhone: string) {
 /** GET /api/v1/bot/users/by-phone/:phone */
 router.get('/users/by-phone/:phone', async (req, res) => {
   try {
-    const rawPhone = String(req.params.phone ?? '');
+    const rawPhone = String(req.params.phone ?? '').trim();
+    if (!rawPhone || rawPhone.length > MAX_PHONE_LENGTH) {
+      return res.status(400).json({ message: 'Format nomor WhatsApp tidak valid' });
+    }
     const phone = normalizePhone(rawPhone);
 
     if (!phone) {
@@ -158,8 +159,21 @@ router.get('/users/by-phone/:phone', async (req, res) => {
 /** POST /api/v1/bot/tasks/verify-ownership */
 router.post('/tasks/verify-ownership', async (req, res) => {
   try {
-    const taskId = String(req.body?.taskId ?? '').trim();
-    const senderPhone = String(req.body?.senderPhone ?? '').trim();
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ message: 'Payload verifikasi kepemilikan tidak valid' });
+    }
+    const taskId = typeof req.body.taskId === 'string' ? req.body.taskId.trim() : '';
+    const rawSenderPhone = req.body.senderPhone ?? req.body.phone;
+    const senderPhone = typeof rawSenderPhone === 'string' ? rawSenderPhone.trim() : '';
+
+    if (
+      !taskId ||
+      !senderPhone ||
+      taskId.length > MAX_TASK_ID_LENGTH ||
+      senderPhone.length > MAX_PHONE_LENGTH
+    ) {
+      return res.status(400).json({ message: 'Field taskId dan senderPhone wajib diisi' });
+    }
 
     const result = await verifyTaskOwnership(taskId, senderPhone);
     return res.status(200).json({ ...result, data: result });
@@ -172,9 +186,22 @@ router.post('/tasks/verify-ownership', async (req, res) => {
 /** GET /api/v1/bot/tasks/mine */
 router.get('/tasks/mine', async (req, res) => {
   try {
-    const rawPhone = String(req.query.phone ?? '');
-    const phone = normalizePhone(rawPhone) || rawPhone;
-    const user = phone ? await prisma.user.findUnique({ where: { phone } }) : null;
+    const rawPhone = typeof req.query.phone === 'string' ? req.query.phone.trim() : '';
+    if (!rawPhone || rawPhone.length > MAX_PHONE_LENGTH) {
+      return res.status(400).json({ message: 'Parameter phone wajib diisi' });
+    }
+
+    const phone = normalizePhone(rawPhone);
+    if (!phone) {
+      return res.status(400).json({ message: 'Format parameter phone tidak valid' });
+    }
+
+    const user = await prisma.user.findUnique({ where: { phone } });
+    if (!user) {
+      return res
+        .status(404)
+        .json({ message: 'Nomor WhatsApp tidak terdaftar dalam sistem SprintTrack' });
+    }
 
     const taskSelect = {
       code: true,
@@ -192,13 +219,11 @@ router.get('/tasks/mine', async (req, res) => {
       },
     };
 
-    let tasks = user
-      ? await prisma.task.findMany({
-          where: { assigneeId: user.id, status: { not: 'DONE' } },
-          orderBy: { code: 'asc' },
-          select: taskSelect,
-        })
-      : [];
+    let tasks = await prisma.task.findMany({
+      where: { assigneeId: user.id, status: { not: 'DONE' } },
+      orderBy: { code: 'asc' },
+      select: taskSelect,
+    });
 
     if (tasks.length === 0) {
       tasks = await prisma.task.findMany({
@@ -222,10 +247,22 @@ router.get('/tasks/mine', async (req, res) => {
 /** PATCH /api/v1/bot/tasks/:id/status */
 router.patch('/tasks/:id/status', async (req, res) => {
   try {
-    const rawId = String(req.params.id ?? '').trim();
-    const senderPhone = String(req.body?.updatedByPhone ?? req.body?.phone ?? '').trim();
-    const mappedStatus = mapChatStatus(req.body?.status);
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ message: 'Payload pembaruan status tidak valid' });
+    }
 
+    const rawId = String(req.params.id ?? '').trim();
+    if (!rawId || rawId.length > MAX_TASK_ID_LENGTH) {
+      return res.status(400).json({ message: 'ID tugas tidak valid' });
+    }
+
+    const rawPhone = req.body.updatedByPhone ?? req.body.phone;
+    const senderPhone = typeof rawPhone === 'string' ? rawPhone.trim() : '';
+    if (!senderPhone || senderPhone.length > MAX_PHONE_LENGTH) {
+      return res.status(400).json({ message: 'Nomor pengirim (phone) wajib diisi' });
+    }
+
+    const mappedStatus = mapChatStatus(req.body.status);
     if (!mappedStatus) {
       return res.status(400).json({
         message: `Status harus salah satu dari: ${Object.keys(TaskStatus).join(', ')}`,
@@ -299,12 +336,29 @@ router.patch('/tasks/:id/status', async (req, res) => {
 /** POST /api/v1/bot/tasks/:id/logs */
 router.post('/tasks/:id/logs', async (req, res) => {
   try {
-    const rawId = String(req.params.id ?? '').trim();
-    const authorPhone = String(req.body?.authorPhone ?? req.body?.phone ?? '').trim();
-    const rawMessage = String(req.body?.message ?? '').trim();
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ message: 'Payload log aktivitas tidak valid' });
+    }
 
-    if (!rawMessage) {
-      return res.status(400).json({ message: 'Pesan log wajib diisi' });
+    const rawId = String(req.params.id ?? '').trim();
+    if (!rawId || rawId.length > MAX_TASK_ID_LENGTH) {
+      return res.status(400).json({ message: 'ID tugas tidak valid' });
+    }
+
+    const rawPhone = req.body.authorPhone ?? req.body.phone;
+    const authorPhone = typeof rawPhone === 'string' ? rawPhone.trim() : '';
+    if (!authorPhone || authorPhone.length > MAX_PHONE_LENGTH) {
+      return res.status(400).json({ message: 'Nomor pengirim (phone) wajib diisi' });
+    }
+
+    const rawMessage = typeof req.body.message === 'string' ? req.body.message.trim() : '';
+    if (
+      rawMessage.length < MIN_LOG_MESSAGE_LENGTH ||
+      rawMessage.length > MAX_LOG_MESSAGE_LENGTH
+    ) {
+      return res.status(400).json({
+        message: `Pesan log wajib diisi antara ${MIN_LOG_MESSAGE_LENGTH} hingga ${MAX_LOG_MESSAGE_LENGTH} karakter`,
+      });
     }
 
     const normalizedPhone = normalizePhone(authorPhone);
